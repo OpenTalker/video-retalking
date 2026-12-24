@@ -53,25 +53,26 @@ https://user-images.githubusercontent.com/4397546/224310754-665eb2dd-aadc-47dc-b
 
 ### Python 3.11 on Apple Silicon and Linux x86-64
 
-Double-click **Start.command** on macOS or run `bash Start.command` on Linux.
-The first launch sets up an isolated environment and opens a local browser tab.
-The first generation downloads about 4.32 GB of release assets, plus any missing
-detector weights. Existing release files are checked by size, not by checksum.
-For setup and tests alone, run `bash scripts/setup-py311.sh`. Prerequisites include
-[uv](https://docs.astral.sh/uv/), FFmpeg (including ffprobe) and a C++ toolchain installed.
-On Linux, the lock includes CUDA 12.8 dependencies. Only dependency resolution
-has been checked on Linux. Use a compatible NVIDIA driver for GPU inference.
-This creates `.venv-py311`, builds BasicSR from a pinned upstream revision,
-checks the dependency set and runs CPU smoke tests without model weights.
-Use `source .venv-py311/bin/activate` before running inference.
-The tests do not validate pretrained checkpoints, rendering quality or GPU support.
-Keep this environment separate from the older installation below.
-The quick demo calls the CLI directly. The original segmented web UI is separate.
+Install Git, [uv](https://docs.astral.sh/uv/), FFmpeg with ffprobe, curl, shasum and a C++ toolchain. Use a separate environment for this repository.
+
+```bash
+git clone https://github.com/OpenTalker/video-retalking.git
+cd video-retalking
+bash Start.command
+```
+
+On macOS you can also double-click **Start.command**. The launcher creates `.venv-py311`, builds the pinned BasicSR revision, checks dependencies and runs tests before opening the local demo. For setup alone, run `bash scripts/setup-py311.sh`.
+
+In the browser, choose `examples/face/1.mp4` and `examples/audio/1.wav` and click **Generate**. Use media you have permission to process. The first generation downloads about 4.32 GB across 16 assets, including detector weights. The demo checks cached sizes and extracts the alignment template from `BFM.zip`. If a size check fails, move the named file aside and retry.
+
+Each job writes `results/<job-id>/output.mp4`. The demo runs the CLI directly, separately from the older segmented `webUI.py`. Inference selects CUDA when available and CPU otherwise, including on Apple Silicon. There is no MPS renderer in this project. Linux x86-64 has only been checked for dependency resolution. GPU inference there requires a driver compatible with the CUDA 12.8 dependencies.
+
+See [the Python 3.11 update](https://github.com/OpenTalker/video-retalking/pull/291) for details. Skip the legacy environment below if you used the launcher.
 
 ### Legacy CUDA environment
 
 ```
-git clone https://github.com/vinthony/video-retalking.git
+git clone https://github.com/OpenTalker/video-retalking.git
 cd video-retalking
 conda create -n video_retalking python=3.8
 conda activate video_retalking
@@ -88,19 +89,23 @@ pip install -r requirements.txt
 ## Quick Inference
 
 #### Pretrained Models
-Please download our [pre-trained models](https://drive.google.com/drive/folders/18rhjMpxK8LVVxf7PI6XwOidt8Vouv_H0?usp=share_link) and put them in `./checkpoints`.
-
-<!-- We also provide some [example videos and audio](https://drive.google.com/drive/folders/14OwbNGDCAMPPdY-l_xO1axpUjkPxI9Dv?usp=share_link). Please put them in `./examples`. -->
+The local demo prepares the models on first generation. For manual setup, download the [pre-trained models](https://drive.google.com/drive/folders/18rhjMpxK8LVVxf7PI6XwOidt8Vouv_H0?usp=share_link) into `./checkpoints`. See [the asset list](quickstart.py) for filenames, detector caches and the extracted BFM template.
 
 #### Inference
 
-```
-python3 inference.py \
+From the repository root, after the Python 3.11 setup and model download:
+
+```bash
+source .venv-py311/bin/activate
+export TORCH_HOME="$PWD/.torch"
+python inference.py \
   --face examples/face/1.mp4 \
   --audio examples/audio/1.wav \
+  --face_det_batch_size 2 --LNet_batch_size 2 \
   --outfile results/1_1.mp4
 ```
-This script includes data preprocessing steps. You can test any talking face videos without manual alignment. But it is worth noting that DNet cannot handle extreme poses.
+
+Choose a new output name for each run. FFmpeg can replace an existing `--outfile`. If you change the source while keeping the same filename, add `--re_preprocess` to refresh the cached landmarks and intermediate frames. Some caches use the source filename even when `--tmp_dir` changes. Avoid concurrent CLI runs with matching input filenames. Start with a short clip and a clearly visible face. Extreme head poses can reduce quality.
 
 You can also control the expression by adding the following parameters:
 
