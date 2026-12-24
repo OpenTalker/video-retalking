@@ -79,7 +79,8 @@ class GFPGANer():
             crop_ratio=(1, 1),
             det_model='retinaface_resnet50',
             save_ext='png',
-            device=self.device)
+            device=self.device,
+            model_rootpath=os.path.dirname(model_path) if not model_path.startswith("https://") else None)
 
         if model_path.startswith('https://'):
             model_path = load_file_from_url(

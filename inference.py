@@ -1,5 +1,5 @@
 import numpy as np
-import cv2, os, sys, subprocess, platform, torch
+import cv2, os, sys, subprocess, torch
 from tqdm import tqdm
 from PIL import Image
 from scipy.io import loadmat
@@ -101,7 +101,7 @@ def main():
                 lm_idx[:, -1] = H - 1 - lm_idx[:, -1]
 
             trans_params, im_idx, lm_idx, _ = align_img(frame, lm_idx, lm3d_std)
-            trans_params = np.array([float(item) for item in np.hsplit(trans_params, 5)]).astype(np.float32)
+            trans_params = np.asarray(trans_params, dtype=np.float32).reshape(5)
             im_idx_tensor = torch.tensor(np.array(im_idx)/255., dtype=torch.float32).permute(2, 0, 1).to(device).unsqueeze(0) 
             with torch.no_grad():
                 coeffs = split_coeff(net_recon(im_idx_tensor))
@@ -133,7 +133,7 @@ def main():
             lm_exp[:, -1] = H - 1 - lm_exp[:, -1]
 
         trans_params, im_exp, lm_exp, _ = align_img(exp_pil, lm_exp, lm3d_std)
-        trans_params = np.array([float(item) for item in np.hsplit(trans_params, 5)]).astype(np.float32)
+        trans_params = np.asarray(trans_params, dtype=np.float32).reshape(5)
         im_exp_tensor = torch.tensor(np.array(im_exp)/255., dtype=torch.float32).permute(2, 0, 1).to(device).unsqueeze(0)
         with torch.no_grad():
             expression = split_coeff(net_recon(im_exp_tensor))['exp'][0]
@@ -173,8 +173,8 @@ def main():
     torch.cuda.empty_cache()
 
     if not args.audio.endswith('.wav'):
-        command = 'ffmpeg -loglevel error -y -i {} -strict -2 {}'.format(args.audio, 'temp/{}/temp.wav'.format(args.tmp_dir))
-        subprocess.call(command, shell=True)
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', args.audio,
+                        '-strict', '-2', 'temp/{}/temp.wav'.format(args.tmp_dir)], check=True)
         args.audio = 'temp/{}/temp.wav'.format(args.tmp_dir)
     wav = audio.load_wav(args.audio, 16000)
     mel = audio.melspectrogram(wav)
@@ -268,10 +268,10 @@ def main():
             out.write(pp)
     out.release()
     
-    if not os.path.isdir(os.path.dirname(args.outfile)):
-        os.makedirs(os.path.dirname(args.outfile), exist_ok=True)
-    command = 'ffmpeg -loglevel error -y -i {} -i {} -strict -2 -q:v 1 {}'.format(args.audio, 'temp/{}/result.mp4'.format(args.tmp_dir), args.outfile)
-    subprocess.call(command, shell=platform.system() != 'Windows')
+    os.makedirs(os.path.dirname(args.outfile) or '.', exist_ok=True)
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', args.audio,
+                    '-i', 'temp/{}/result.mp4'.format(args.tmp_dir),
+                    '-strict', '-2', '-q:v', '1', args.outfile], check=True)
     print('outfile:', args.outfile)
 
 

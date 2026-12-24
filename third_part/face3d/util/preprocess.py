@@ -9,9 +9,6 @@ import cv2
 import os
 from skimage import transform as trans
 import torch
-import warnings
-warnings.filterwarnings("ignore", category=np.VisibleDeprecationWarning) 
-warnings.filterwarnings("ignore", category=FutureWarning) 
 
 
 # calculating least square problem for image alignment
@@ -28,7 +25,7 @@ def POS(xp, x):
 
     b = np.reshape(xp.transpose(), [2*npts, 1])
 
-    k, _, _, _ = np.linalg.lstsq(A, b)
+    k, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
 
     R1 = k[0:3]
     R2 = k[4:7]
@@ -189,6 +186,7 @@ def align_img(img, lm, lm3D, mask=None, target_size=224., rescale_factor=102.):
 
     # calculate translation and scale factors using 5 facial landmarks and standard landmarks of a 3D face
     t, s = POS(lm5p.transpose(), lm3D.transpose())
+    t = np.asarray(t).reshape(2)
     s = rescale_factor/s
 
     # processing the image

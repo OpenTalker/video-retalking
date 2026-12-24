@@ -79,7 +79,7 @@ def crop_image(filepath, output_size, quad, enable_padding=False):
     shrink = int(np.floor(qsize / output_size * 0.5))
     if shrink > 1:
         rsize = (int(np.rint(float(img.size[0]) / shrink)), int(np.rint(float(img.size[1]) / shrink)))
-        img = img.resize(rsize, PIL.Image.ANTIALIAS)
+        img = img.resize(rsize, PIL.Image.LANCZOS)
         quad /= shrink
         qsize /= shrink
     # Crop.
@@ -111,7 +111,7 @@ def crop_image(filepath, output_size, quad, enable_padding=False):
     # Transform.
     img = img.transform((transform_size, transform_size), PIL.Image.QUAD, (quad + 0.5).flatten(), PIL.Image.BILINEAR)
     if output_size < transform_size:
-        img = img.resize((output_size, output_size), PIL.Image.ANTIALIAS)
+        img = img.resize((output_size, output_size), PIL.Image.LANCZOS)
     return img
 
 def compute_transform(lm, predictor, detector=None, scale=1.0, fa=None):
@@ -151,7 +151,9 @@ def crop_faces(IMAGE_SIZE, files, scale, center_sigma=0.0, xy_sigma=0.0, use_fa=
     if use_fa:
         if fa == None:
             device = 'cuda' if torch.cuda.is_available() else 'cpu'
-            fa = face_alignment.FaceAlignment(face_alignment.LandmarksType._2D, flip_input=True, device=device)
+            types = face_alignment.LandmarksType
+            landmarks = types.TWO_D if hasattr(types, "TWO_D") else types._2D
+            fa = face_alignment.FaceAlignment(landmarks, flip_input=True, device=device)
         predictor = None
         detector = None
     else:
