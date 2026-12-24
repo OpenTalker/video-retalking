@@ -49,30 +49,10 @@ https://user-images.githubusercontent.com/4397546/224310754-665eb2dd-aadc-47dc-b
 
 
 
+- __[2026.12.24]__: Fixed several bugs and resolved dependency issues.
 ## Environment
-
-### Python 3.11 on Apple Silicon and Linux x86-64
-
-Install Git, [uv](https://docs.astral.sh/uv/), FFmpeg with ffprobe, curl, shasum and a C++ toolchain. Use a separate environment for this repository.
-
-```bash
-git clone https://github.com/OpenTalker/video-retalking.git
-cd video-retalking
-bash Start.command
 ```
-
-On macOS you can also double-click **Start.command**. The launcher creates `.venv-py311`, builds the pinned BasicSR revision, checks dependencies and runs tests before opening the local demo. For setup alone, run `bash scripts/setup-py311.sh`.
-
-In the browser, choose `examples/face/1.mp4` and `examples/audio/1.wav` and click **Generate**. Use media you have permission to process. The first generation downloads about 4.32 GB across 16 assets, including detector weights. The demo verifies cached and downloaded weights by size and SHA-256 and extracts the alignment template from `BFM.zip`. If verification fails, move the named file aside and retry.
-
-Each job writes `results/<job-id>/output.mp4`. The demo runs the CLI directly, separately from the older segmented `webUI.py`. Inference selects CUDA when available and CPU otherwise, including on Apple Silicon. There is no MPS renderer in this project. Linux x86-64 has only been checked for dependency resolution. GPU inference there requires a driver compatible with the CUDA 12.8 dependencies.
-
-See [the Python 3.11 update](https://github.com/OpenTalker/video-retalking/pull/291) for details. Skip the legacy environment below if you used the launcher.
-
-### Legacy CUDA environment
-
-```
-git clone https://github.com/OpenTalker/video-retalking.git
+git clone https://github.com/vinthony/video-retalking.git
 cd video-retalking
 conda create -n video_retalking python=3.8
 conda activate video_retalking
@@ -89,23 +69,19 @@ pip install -r requirements.txt
 ## Quick Inference
 
 #### Pretrained Models
-The local demo prepares the models on first generation. For manual setup, download the [pre-trained models](https://drive.google.com/drive/folders/18rhjMpxK8LVVxf7PI6XwOidt8Vouv_H0?usp=share_link) into `./checkpoints`. See [the asset list](quickstart.py) for filenames, detector caches and the extracted BFM template.
+Please download our [pre-trained models](https://drive.google.com/drive/folders/18rhjMpxK8LVVxf7PI6XwOidt8Vouv_H0?usp=share_link) and put them in `./checkpoints`.
+
+<!-- We also provide some [example videos and audio](https://drive.google.com/drive/folders/14OwbNGDCAMPPdY-l_xO1axpUjkPxI9Dv?usp=share_link). Please put them in `./examples`. -->
 
 #### Inference
 
-From the repository root, after the Python 3.11 setup and model download:
-
-```bash
-source .venv-py311/bin/activate
-export TORCH_HOME="$PWD/.torch"
-python inference.py \
+```
+python3 inference.py \
   --face examples/face/1.mp4 \
   --audio examples/audio/1.wav \
-  --face_det_batch_size 2 --LNet_batch_size 2 \
   --outfile results/1_1.mp4
 ```
-
-Choose a new output name for each run. FFmpeg can replace an existing `--outfile`. Each run recomputes landmarks and intermediate frames in isolation. The CLI creates a private working directory under `temp/<tmp_dir>/` and cleans it up on exit. Different inputs can share a filename. The legacy `--re_preprocess` flag is accepted but no longer required. Start with a short clip and a clearly visible face. Extreme head poses can reduce quality.
+This script includes data preprocessing steps. You can test any talking face videos without manual alignment. But it is worth noting that DNet cannot handle extreme poses.
 
 You can also control the expression by adding the following parameters:
 
