@@ -63,7 +63,7 @@ bash Start.command
 
 On macOS you can also double-click **Start.command**. The launcher creates `.venv-py311`, builds the pinned BasicSR revision, checks dependencies and runs tests before opening the local demo. For setup alone, run `bash scripts/setup-py311.sh`.
 
-In the browser, choose `examples/face/1.mp4` and `examples/audio/1.wav` and click **Generate**. Use media you have permission to process. The first generation downloads about 4.32 GB across 16 assets, including detector weights. The demo checks cached sizes and extracts the alignment template from `BFM.zip`. If a size check fails, move the named file aside and retry.
+In the browser, choose `examples/face/1.mp4` and `examples/audio/1.wav` and click **Generate**. Use media you have permission to process. The first generation downloads about 4.32 GB across 16 assets, including detector weights. The demo verifies cached and downloaded weights by size and SHA-256 and extracts the alignment template from `BFM.zip`. If verification fails, move the named file aside and retry.
 
 Each job writes `results/<job-id>/output.mp4`. The demo runs the CLI directly, separately from the older segmented `webUI.py`. Inference selects CUDA when available and CPU otherwise, including on Apple Silicon. There is no MPS renderer in this project. Linux x86-64 has only been checked for dependency resolution. GPU inference there requires a driver compatible with the CUDA 12.8 dependencies.
 
@@ -105,7 +105,7 @@ python inference.py \
   --outfile results/1_1.mp4
 ```
 
-Choose a new output name for each run. FFmpeg can replace an existing `--outfile`. If you change the source while keeping the same filename, add `--re_preprocess` to refresh the cached landmarks and intermediate frames. Some caches use the source filename even when `--tmp_dir` changes. Avoid concurrent CLI runs with matching input filenames. Start with a short clip and a clearly visible face. Extreme head poses can reduce quality.
+Choose a new output name for each run. FFmpeg can replace an existing `--outfile`. Each run recomputes landmarks and intermediate frames in isolation. The CLI creates a private working directory under `temp/<tmp_dir>/` and cleans it up on exit. Different inputs can share a filename. The legacy `--re_preprocess` flag is accepted but no longer required. Start with a short clip and a clearly visible face. Extreme head poses can reduce quality.
 
 You can also control the expression by adding the following parameters:
 

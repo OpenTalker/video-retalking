@@ -1,100 +1,58 @@
-import random
-import subprocess
 import os
-import gradio
-import gradio as gr
 import shutil
+import subprocess
+import sys
+import uuid
+from pathlib import Path
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
+import gradio
+from utils.workspace import job_directory
+
+
+def split_media(path, directory, seconds, video):
+    prefix = "video" if video else "audio"
+    suffix = ".mp4" if video else ".mp3"
+    stream = ["-map", "0:v:0", "-c:v", "copy"] if video else ["-map", "0:a:0"]
+    subprocess.run(["ffmpeg", "-i", str(path), *stream, "-f", "segment",
+                    "-segment_time", str(seconds), str(directory / (prefix + "%06d" + suffix))],
+                   check=True)
+    return sorted(directory.glob(prefix + "*" + suffix))
 
 
 def convert(segment_length, video, audio, progress=gradio.Progress()):
-    if segment_length is None:
-        segment_length=0
-    print(video, audio)
-
-    if segment_length != 0:
-        video_segments = cut_video_segments(video, segment_length)
-        audio_segments = cut_audio_segments(audio, segment_length)
-    else:
-        video_path = os.path.join('temp/video', os.path.basename(video))
-        shutil.move(video, video_path)
-        video_segments = [video_path]
-        audio_path = os.path.join('temp/audio', os.path.basename(audio))
-        shutil.move(audio, audio_path)
-        audio_segments = [audio_path]
-
-    processed_segments = []
-    for i, (video_seg, audio_seg) in progress.tqdm(enumerate(zip(video_segments, audio_segments))):
-        processed_output = process_segment(video_seg, audio_seg, i)
-        processed_segments.append(processed_output)
-
-    output_file = f"results/output_{random.randint(0,1000)}.mp4"
-    concatenate_videos(processed_segments, output_file)
-
-    # Remove temporary files
-    cleanup_temp_files(video_segments + audio_segments)
-
-    # Return the concatenated video file
-    return output_file
-
-
-def cleanup_temp_files(file_list):
-    for file_path in file_list:
-        if os.path.isfile(file_path):
-            os.remove(file_path)
-
-
-def cut_video_segments(video_file, segment_length):
-    temp_directory = 'temp/audio'
-    shutil.rmtree(temp_directory, ignore_errors=True)
-    shutil.os.makedirs(temp_directory, exist_ok=True)
-    segment_template = f"{temp_directory}/{random.randint(0,1000)}_%03d.mp4"
-    command = ["ffmpeg", "-i", video_file, "-c", "copy", "-f",
-               "segment", "-segment_time", str(segment_length), segment_template]
-    subprocess.run(command, check=True)
-
-    video_segments = [segment_template %
-                      i for i in range(len(os.listdir(temp_directory)))]
-    return video_segments
-
-
-def cut_audio_segments(audio_file, segment_length):
-    temp_directory = 'temp/video'
-    shutil.rmtree(temp_directory, ignore_errors=True)
-    shutil.os.makedirs(temp_directory, exist_ok=True)
-    segment_template = f"{temp_directory}/{random.randint(0,1000)}_%03d.mp3"
-    command = ["ffmpeg", "-i", audio_file, "-f", "segment",
-               "-segment_time", str(segment_length), segment_template]
-    subprocess.run(command, check=True)
-
-    audio_segments = [segment_template %
-                      i for i in range(len(os.listdir(temp_directory)))]
-    return audio_segments
-
-
-def process_segment(video_seg, audio_seg, i):
-    output_file = f"results/{random.randint(10,100000)}_{i}.mp4"
-    command = ["python", "inference.py", "--face", video_seg,
-               "--audio", audio_seg, "--outfile", output_file]
-    subprocess.run(command, check=True)
-
-    return output_file
-
-
-def concatenate_videos(video_segments, output_file):
-    with open("segments.txt", "w") as file:
-        for segment in video_segments:
-            file.write(f"file '{segment}'\n")
-    command = ["ffmpeg", "-f", "concat", "-i",
-               "segments.txt", "-c", "copy", output_file]
-    subprocess.run(command, check=True)
+    if not video or not audio:
+        raise gradio.Error("Choose a video and audio first.")
+    with job_directory("segments") as work:
+        if segment_length:
+            videos = split_media(video, work, segment_length, True)
+            sounds = split_media(audio, work, segment_length, False)
+        else:
+            videos, sounds = [video], [audio]
+        if not videos or len(videos) != len(sounds):
+            raise gradio.Error("Segment counts differ. Set segment length to zero and retry.")
+        parts = []
+        for i in progress.tqdm(range(len(videos))):
+            output = work / f"part{i}.mp4"
+            subprocess.run([sys.executable, "inference.py", "--face", str(videos[i]),
+                            "--audio", str(sounds[i]), "--outfile", str(output)], check=True)
+            parts.append(f"file '{output.name}'")
+        result = Path("results") / (uuid.uuid4().hex + ".mp4")
+        result.parent.mkdir(exist_ok=True)
+        if len(parts) == 1:
+            # Avoid an extra AAC priming delay from the concat demuxer.
+            shutil.copyfile(work / "part0.mp4", result)
+            return str(result)
+        manifest = work / "segments.txt"
+        manifest.write_text("\n".join(parts) + "\n", encoding="utf-8")
+        subprocess.run(["ffmpeg", "-f", "concat", "-i", str(manifest),
+                        "-c", "copy", str(result)], check=True)
+        return str(result)
 
 
 with gradio.Blocks(
     title="Audio-based Lip Synchronization",
-    theme=gr.themes.Base(
-        primary_hue=gr.themes.colors.green,
+    theme=gradio.themes.Base(
+        primary_hue=gradio.themes.colors.green,
         font=["Source Sans Pro", "Arial", "sans-serif"],
         font_mono=['JetBrains mono', "Consolas", 'Courier New']
     ),
@@ -108,7 +66,7 @@ with gradio.Blocks(
                     label="segment length (Second), 0 for no segmentation")
             with gradio.Row():
                 with gradio.Column():
-                    v = gradio.Video(label='SOurce Face')
+                    v = gradio.Video(label='Source Face')
 
                 with gradio.Column():
                     a = gradio.Audio(
@@ -152,4 +110,5 @@ with gradio.Blocks(
 
     btn.click(fn=convert, inputs=[seg, v, a], outputs=[o])
 
-demo.queue().launch()
+if __name__ == "__main__":
+    demo.queue().launch()

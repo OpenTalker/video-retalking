@@ -4,6 +4,8 @@
 import os
 import sys
 import argparse
+import tempfile
+from utils.workspace import job_directory
 import subprocess
 import numpy as np
 from tqdm import tqdm
@@ -80,6 +82,10 @@ class Predictor(BasePredictor):
         input_audio: Path = Input(description="Input audio file."),
     ) -> Path:
         """Run a single prediction on the model"""
+        with job_directory("cog") as work:
+            return self._run(face, input_audio, work)
+
+    def _run(self, face, input_audio, work):
         device = "cuda"
         args = argparse.Namespace(
             DNet_path="checkpoints/DNet.pt",
@@ -102,13 +108,13 @@ class Predictor(BasePredictor):
             up_face="original",
             one_shot=False,
             without_rl1=False,
-            tmp_dir="temp",
+            tmp_dir=os.path.relpath(work, "temp"),
             re_preprocess=False,
         )
 
-        base_name = args.face.split("/")[-1]
+        base_name = str(args.tmp_dir) + "/source"
 
-        if args.face.split(".")[1] in ["jpg", "png", "jpeg"]:
+        if args.face.lower().endswith((".jpg", ".png", ".jpeg")):
             full_frames = [cv2.imread(args.face)]
             args.static = True
             fps = args.fps
@@ -277,11 +283,10 @@ class Predictor(BasePredictor):
         torch.cuda.empty_cache()
 
         if not args.audio.endswith(".wav"):
-            command = "ffmpeg -loglevel error -y -i {} -strict -2 {}".format(
-                args.audio, "temp/{}/temp.wav".format(args.tmp_dir)
-            )
-            subprocess.call(command, shell=True)
-            args.audio = "temp/{}/temp.wav".format(args.tmp_dir)
+            audio_file = str(work / "temp.wav")
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", args.audio,
+                            "-strict", "-2", audio_file], check=True)
+            args.audio = audio_file
         wav = audio.load_wav(args.audio, 16000)
         mel = audio.melspectrogram(wav)
         if np.isnan(mel.reshape(-1)).sum() > 0:
@@ -427,12 +432,10 @@ class Predictor(BasePredictor):
                 out.write(pp)
         out.release()
 
-        output_file = "/tmp/output.mp4"
-        command = "ffmpeg -loglevel error -y -i {} -i {} -strict -2 -q:v 1 {}".format(
-            args.audio, "temp/{}/result.mp4".format(args.tmp_dir), output_file
-        )
-        subprocess.call(command, shell=True)
-
+        output_file = os.path.join(tempfile.mkdtemp(prefix="retalking-output-"), "output.mp4")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", args.audio,
+                        "-i", str(work / "result.mp4"), "-strict", "-2", "-q:v", "1",
+                        output_file], check=True)
         return Path(output_file)
 
 
@@ -446,7 +449,7 @@ def datagen(frames, mels, full_frames, args, cox):
         [],
         [],
     )
-    base_name = args.face.split("/")[-1]
+    base_name = str(args.tmp_dir) + "/source"
     refs = []
     image_size = 256
 
