@@ -50,6 +50,26 @@ https://user-images.githubusercontent.com/4397546/224310754-665eb2dd-aadc-47dc-b
 
 
 ## Environment
+
+### Python 3.11 on Apple Silicon and Linux x86-64
+
+Double-click **Start.command** on macOS or run `bash Start.command` on Linux.
+The first launch sets up an isolated environment and opens a local browser tab.
+The first generation downloads about 4.32 GB of release assets, plus any missing
+detector weights. Existing release files are checked by size, not by checksum.
+For setup and tests alone, run `bash scripts/setup-py311.sh`. Prerequisites include
+[uv](https://docs.astral.sh/uv/), FFmpeg (including ffprobe) and a C++ toolchain installed.
+On Linux, the lock includes CUDA 12.8 dependencies. Only dependency resolution
+has been checked on Linux. Use a compatible NVIDIA driver for GPU inference.
+This creates `.venv-py311`, builds BasicSR from a pinned upstream revision,
+checks the dependency set and runs CPU smoke tests without model weights.
+Use `source .venv-py311/bin/activate` before running inference.
+The tests do not validate pretrained checkpoints, rendering quality or GPU support.
+Keep this environment separate from the older installation below.
+The quick demo calls the CLI directly. The original segmented web UI is separate.
+
+### Legacy CUDA environment
+
 ```
 git clone https://github.com/vinthony/video-retalking.git
 cd video-retalking
