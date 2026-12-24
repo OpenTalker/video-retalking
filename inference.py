@@ -1,4 +1,5 @@
 import numpy as np
+from utils.workspace import job_directory
 import cv2, os, sys, subprocess, torch
 from tqdm import tqdm
 from PIL import Image
@@ -28,22 +29,25 @@ warnings.filterwarnings("ignore")
 
 args = options()
 
-def main():    
+def main():
+    with job_directory(args.tmp_dir) as work:
+        run(work)
+
+
+def run(work):
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     print('[Info] Using {} for inference.'.format(device))
-    os.makedirs(os.path.join('temp', args.tmp_dir), exist_ok=True)
 
     enhancer = FaceEnhancement(base_dir='checkpoints', size=512, model='GPEN-BFR-512', use_sr=False, \
                                sr_model='rrdb_realesrnet_psnr', channel_multiplier=2, narrow=1, device=device)
     restorer = GFPGANer(model_path='checkpoints/GFPGANv1.3.pth', upscale=1, arch='clean', \
                         channel_multiplier=2, bg_upsampler=None)
 
-    base_name = args.face.split('/')[-1]
-    if os.path.isfile(args.face) and args.face.split('.')[1] in ['jpg', 'png', 'jpeg']:
+    if os.path.isfile(args.face) and args.face.lower().endswith(('.jpg', '.png', '.jpeg')):
         args.static = True
     if not os.path.isfile(args.face):
         raise ValueError('--face argument must be a valid path to video/image file')
-    elif args.face.split('.')[1] in ['jpg', 'png', 'jpeg']:
+    elif args.face.lower().endswith(('.jpg', '.png', '.jpeg')):
         full_frames = [cv2.imread(args.face)]
         fps = args.fps
     else:
@@ -76,55 +80,45 @@ def main():
     frames_pil = [Image.fromarray(cv2.resize(frame,(256,256))) for frame in full_frames_RGB]
 
     # get the landmark according to the detected face.
-    if not os.path.isfile('temp/'+base_name+'_landmarks.txt') or args.re_preprocess:
-        print('[Step 1] Landmarks Extraction in Video.')
-        kp_extractor = KeypointExtractor()
-        lm = kp_extractor.extract_keypoint(frames_pil, './temp/'+base_name+'_landmarks.txt')
-    else:
-        print('[Step 1] Using saved landmarks.')
-        lm = np.loadtxt('temp/'+base_name+'_landmarks.txt').astype(np.float32)
-        lm = lm.reshape([len(full_frames), -1, 2])
-       
-    if not os.path.isfile('temp/'+base_name+'_coeffs.npy') or args.exp_img is not None or args.re_preprocess:
-        net_recon = load_face3d_net(args.face3d_net_path, device)
-        lm3d_std = load_lm3d('checkpoints/BFM')
+    print('[Step 1] Landmarks Extraction in Video.')
+    kp_extractor = KeypointExtractor()
+    lm = kp_extractor.extract_keypoint(frames_pil)
 
-        video_coeffs = []
-        for idx in tqdm(range(len(frames_pil)), desc="[Step 2] 3DMM Extraction In Video:"):
-            frame = frames_pil[idx]
-            W, H = frame.size
-            lm_idx = lm[idx].reshape([-1, 2])
-            if np.mean(lm_idx) == -1:
-                lm_idx = (lm3d_std[:, :2]+1) / 2.
-                lm_idx = np.concatenate([lm_idx[:, :1] * W, lm_idx[:, 1:2] * H], 1)
-            else:
-                lm_idx[:, -1] = H - 1 - lm_idx[:, -1]
+    net_recon = load_face3d_net(args.face3d_net_path, device)
+    lm3d_std = load_lm3d('checkpoints/BFM')
 
-            trans_params, im_idx, lm_idx, _ = align_img(frame, lm_idx, lm3d_std)
-            trans_params = np.asarray(trans_params, dtype=np.float32).reshape(5)
-            im_idx_tensor = torch.tensor(np.array(im_idx)/255., dtype=torch.float32).permute(2, 0, 1).to(device).unsqueeze(0) 
-            with torch.no_grad():
-                coeffs = split_coeff(net_recon(im_idx_tensor))
+    video_coeffs = []
+    for idx in tqdm(range(len(frames_pil)), desc="[Step 2] 3DMM Extraction In Video:"):
+        frame = frames_pil[idx]
+        W, H = frame.size
+        lm_idx = lm[idx].reshape([-1, 2])
+        if np.mean(lm_idx) == -1:
+            lm_idx = (lm3d_std[:, :2]+1) / 2.
+            lm_idx = np.concatenate([lm_idx[:, :1] * W, lm_idx[:, 1:2] * H], 1)
+        else:
+            lm_idx[:, -1] = H - 1 - lm_idx[:, -1]
 
-            pred_coeff = {key:coeffs[key].cpu().numpy() for key in coeffs}
-            pred_coeff = np.concatenate([pred_coeff['id'], pred_coeff['exp'], pred_coeff['tex'], pred_coeff['angle'],\
-                                         pred_coeff['gamma'], pred_coeff['trans'], trans_params[None]], 1)
-            video_coeffs.append(pred_coeff)
-        semantic_npy = np.array(video_coeffs)[:,0]
-        np.save('temp/'+base_name+'_coeffs.npy', semantic_npy)
-    else:
-        print('[Step 2] Using saved coeffs.')
-        semantic_npy = np.load('temp/'+base_name+'_coeffs.npy').astype(np.float32)
+        trans_params, im_idx, lm_idx, _ = align_img(frame, lm_idx, lm3d_std)
+        trans_params = np.asarray(trans_params, dtype=np.float32).reshape(5)
+        im_idx_tensor = torch.tensor(np.array(im_idx)/255., dtype=torch.float32).permute(2, 0, 1).to(device).unsqueeze(0)
+        with torch.no_grad():
+            coeffs = split_coeff(net_recon(im_idx_tensor))
+
+        pred_coeff = {key:coeffs[key].cpu().numpy() for key in coeffs}
+        pred_coeff = np.concatenate([pred_coeff['id'], pred_coeff['exp'], pred_coeff['tex'], pred_coeff['angle'],\
+                                     pred_coeff['gamma'], pred_coeff['trans'], trans_params[None]], 1)
+        video_coeffs.append(pred_coeff)
+    semantic_npy = np.array(video_coeffs)[:,0]
 
     # generate the 3dmm coeff from a single image
     if args.exp_img is not None and ('.png' in args.exp_img or '.jpg' in args.exp_img):
         print('extract the exp from',args.exp_img)
         exp_pil = Image.open(args.exp_img).convert('RGB')
-        lm3d_std = load_lm3d('third_part/face3d/BFM')
+        lm3d_std = load_lm3d('checkpoints/BFM')
         
         W, H = exp_pil.size
         kp_extractor = KeypointExtractor()
-        lm_exp = kp_extractor.extract_keypoint([exp_pil], 'temp/'+base_name+'_temp.txt')[0]
+        lm_exp = kp_extractor.extract_keypoint([exp_pil])[0]
         if np.mean(lm_exp) == -1:
             lm_exp = (lm3d_std[:, :2] + 1) / 2.
             lm_exp = np.concatenate(
@@ -147,35 +141,31 @@ def main():
     # load DNet, model(LNet and ENet)
     D_Net, model = load_model(args, device)
 
-    if not os.path.isfile('temp/'+base_name+'_stablized.npy') or args.re_preprocess:
-        imgs = []
-        for idx in tqdm(range(len(frames_pil)), desc="[Step 3] Stabilize the expression In Video:"):
-            if args.one_shot:
-                source_img = trans_image(frames_pil[0]).unsqueeze(0).to(device)
-                semantic_source_numpy = semantic_npy[0:1]
-            else:
-                source_img = trans_image(frames_pil[idx]).unsqueeze(0).to(device)
-                semantic_source_numpy = semantic_npy[idx:idx+1]
-            ratio = find_crop_norm_ratio(semantic_source_numpy, semantic_npy)
-            coeff = transform_semantic(semantic_npy, idx, ratio).unsqueeze(0).to(device)
-        
-            # hacking the new expression
-            coeff[:, :64, :] = expression[None, :64, None].to(device) 
-            with torch.no_grad():
-                output = D_Net(source_img, coeff)
-            img_stablized = np.uint8((output['fake_image'].squeeze(0).permute(1,2,0).cpu().clamp_(-1, 1).numpy() + 1 )/2. * 255)
-            imgs.append(cv2.cvtColor(img_stablized,cv2.COLOR_RGB2BGR)) 
-        np.save('temp/'+base_name+'_stablized.npy',imgs)
-        del D_Net
-    else:
-        print('[Step 3] Using saved stabilized video.')
-        imgs = np.load('temp/'+base_name+'_stablized.npy')
+    imgs = []
+    for idx in tqdm(range(len(frames_pil)), desc="[Step 3] Stabilize the expression In Video:"):
+        if args.one_shot:
+            source_img = trans_image(frames_pil[0]).unsqueeze(0).to(device)
+            semantic_source_numpy = semantic_npy[0:1]
+        else:
+            source_img = trans_image(frames_pil[idx]).unsqueeze(0).to(device)
+            semantic_source_numpy = semantic_npy[idx:idx+1]
+        ratio = find_crop_norm_ratio(semantic_source_numpy, semantic_npy)
+        coeff = transform_semantic(semantic_npy, idx, ratio).unsqueeze(0).to(device)
+
+        # hacking the new expression
+        coeff[:, :64, :] = expression[None, :64, None].to(device)
+        with torch.no_grad():
+            output = D_Net(source_img, coeff)
+        img_stablized = np.uint8((output['fake_image'].squeeze(0).permute(1,2,0).cpu().clamp_(-1, 1).numpy() + 1 )/2. * 255)
+        imgs.append(cv2.cvtColor(img_stablized,cv2.COLOR_RGB2BGR))
+    del D_Net
+
     torch.cuda.empty_cache()
 
     if not args.audio.endswith('.wav'):
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', args.audio,
-                        '-strict', '-2', 'temp/{}/temp.wav'.format(args.tmp_dir)], check=True)
-        args.audio = 'temp/{}/temp.wav'.format(args.tmp_dir)
+                        '-strict', '-2', str(work / 'temp.wav')], check=True)
+        args.audio = str(work / 'temp.wav')
     wav = audio.load_wav(args.audio, 16000)
     mel = audio.melspectrogram(wav)
     if np.isnan(mel.reshape(-1)).sum() > 0:
@@ -203,7 +193,7 @@ def main():
     gen = datagen(imgs_enhanced.copy(), mel_chunks, full_frames, None, (oy1,oy2,ox1,ox2))
 
     frame_h, frame_w = full_frames[0].shape[:-1]
-    out = cv2.VideoWriter('temp/{}/result.mp4'.format(args.tmp_dir), cv2.VideoWriter_fourcc(*'mp4v'), fps, (frame_w, frame_h))
+    out = cv2.VideoWriter(str(work / 'result.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), fps, (frame_w, frame_h))
     
     if args.up_face != 'original':
         instance = GANimationModel()
@@ -270,7 +260,7 @@ def main():
     
     os.makedirs(os.path.dirname(args.outfile) or '.', exist_ok=True)
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', args.audio,
-                    '-i', 'temp/{}/result.mp4'.format(args.tmp_dir),
+                    '-i', str(work / 'result.mp4'),
                     '-strict', '-2', '-q:v', '1', args.outfile], check=True)
     print('outfile:', args.outfile)
 
@@ -278,14 +268,13 @@ def main():
 # frames:256x256, full_frames: original size
 def datagen(frames, mels, full_frames, frames_pil, cox):
     img_batch, mel_batch, frame_batch, coords_batch, ref_batch, full_frame_batch = [], [], [], [], [], []
-    base_name = args.face.split('/')[-1]
     refs = []
     image_size = 256 
 
     # original frames
     kp_extractor = KeypointExtractor()
     fr_pil = [Image.fromarray(frame) for frame in frames]
-    lms = kp_extractor.extract_keypoint(fr_pil, 'temp/'+base_name+'x12_landmarks.txt')
+    lms = kp_extractor.extract_keypoint(fr_pil)
     frames_pil = [ (lm, frame) for frame,lm in zip(fr_pil, lms)] # frames is the croped version of modified face
     crops, orig_images, quads  = crop_faces(image_size, frames_pil, scale=1.0, use_fa=True)
     inverse_transforms = [calc_alignment_coefficients(quad + 0.5, [[0, 0], [0, image_size], [image_size, image_size], [image_size, 0]]) for quad in quads]

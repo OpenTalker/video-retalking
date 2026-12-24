@@ -42,8 +42,8 @@ def options():
     parser.add_argument('--up_face', default='original')
     parser.add_argument('--one_shot', action='store_true')
     parser.add_argument('--without_rl1', default=False, action='store_true', help='Do not use the relative l1')
-    parser.add_argument('--tmp_dir', type=str, default='temp', help='Folder to save tmp results')
-    parser.add_argument('--re_preprocess', action='store_true')
+    parser.add_argument('--tmp_dir', type=str, default='temp', help='Parent under temp/ for an isolated job directory')
+    parser.add_argument('--re_preprocess', action='store_true', help='Compatibility flag. Inputs are always preprocessed.')
     
     args = parser.parse_args()
     return args
@@ -129,7 +129,6 @@ def face_detect(images, args, jaw_correction=False, detector=None):
     pady1, pady2, padx1, padx2 = args.pads if jaw_correction else (0,20,0,0)
     for rect, image in zip(predictions, images):
         if rect is None:
-            cv2.imwrite('temp/faulty_frame.jpg', image) # check this frame where the face was not detected.
             raise ValueError('Face not detected! Ensure the video contains a face in all the frames.')
 
         y1 = max(0, rect[1] - pady1)

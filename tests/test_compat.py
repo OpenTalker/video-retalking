@@ -1,3 +1,4 @@
+import hashlib
 """Run from the repository root with python -m unittest discover -s tests."""
 import os
 import subprocess
@@ -80,7 +81,7 @@ class Regression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             dest = Path(d) / 'model.bin'
             assets = [(str(dest), 4, 'https://example.invalid/model.bin')]
-            with patch.object(quickstart, 'ASSETS', assets):
+            with patch.object(quickstart, 'ASSETS', assets), patch.dict(quickstart.SHA256, {str(dest): hashlib.sha256(b'1234').hexdigest()}):
                 self.assertEqual(len(quickstart.missing()), 1)
                 dest.write_bytes(b'1234')
                 self.assertEqual(quickstart.missing(), [])
