@@ -36,6 +36,7 @@ class KeypointExtractor():
             np.savetxt(os.path.splitext(name)[0]+'.txt', keypoints.reshape(-1))
             return keypoints
         else:
+            keypoints = -1. * np.ones([68, 2])
             while True:
                 try:
                     keypoints = self.detector.get_landmarks_from_image(np.array(images))[0]
@@ -47,7 +48,7 @@ class KeypointExtractor():
                     else:
                         print(e)
                         break    
-                except TypeError:
+                except (TypeError, IndexError):
                     print('No face detected in this image')
                     shape = [68, 2]
                     keypoints = -1. * np.ones(shape)                    
