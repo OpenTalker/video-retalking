@@ -15,7 +15,9 @@ from torch.multiprocessing import Pool, Process, set_start_method
 class KeypointExtractor():
     def __init__(self):
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
-        self.detector = face_alignment.FaceAlignment(face_alignment.LandmarksType._2D, device=device)   
+        types = face_alignment.LandmarksType
+        landmarks = types.TWO_D if hasattr(types, "TWO_D") else types._2D
+        self.detector = face_alignment.FaceAlignment(landmarks, device=device)
 
     def extract_keypoint(self, images, name=None, info=True):
         if isinstance(images, list):
@@ -33,25 +35,20 @@ class KeypointExtractor():
                     keypoints.append(current_kp[None])
 
             keypoints = np.concatenate(keypoints, 0)
-            np.savetxt(os.path.splitext(name)[0]+'.txt', keypoints.reshape(-1))
+            if name is not None:
+                np.savetxt(os.path.splitext(name)[0]+'.txt', keypoints.reshape(-1))
             return keypoints
         else:
-            while True:
-                try:
-                    keypoints = self.detector.get_landmarks_from_image(np.array(images))[0]
-                    break
-                except RuntimeError as e:
-                    if str(e).startswith('CUDA'):
-                        print("Warning: out of memory, sleep for 1s")
-                        time.sleep(1)
-                    else:
-                        print(e)
-                        break    
-                except TypeError:
-                    print('No face detected in this image')
-                    shape = [68, 2]
-                    keypoints = -1. * np.ones(shape)                    
-                    break
+            try:
+                faces = self.detector.get_landmarks_from_image(np.array(images))
+            except torch.cuda.OutOfMemoryError:
+                # Retry once. Persistent failures must reach the caller.
+                time.sleep(1)
+                faces = self.detector.get_landmarks_from_image(np.array(images))
+            if faces is None or len(faces) == 0:
+                keypoints = np.full((68, 2), -1.0)
+            else:
+                keypoints = faces[0]
             if name is not None:
                 np.savetxt(os.path.splitext(name)[0]+'.txt', keypoints.reshape(-1))
             return keypoints
